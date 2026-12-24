@@ -8,12 +8,16 @@ sharding, which will matter when a pyramid runs to hundreds of thousands of
 chunk files, and NGFF 0.5 with it. The move is a question of when, not
 whether.
 
-So the readiness for it is mechanical rather than aspirational:
+That is the *format*. The zarr *library* may be version 2 or 3: both write
+the same format 2 store here (`_write_options` holds the differences).
+
+The readiness for the format is mechanical rather than aspirational:
 
 1. **Every zarr call is here**, `dask.array.from_zarr`/`to_zarr` included -
    those are zarr use under another name, and leaving them scattered would
    put the migration back where it started.
-2. **Only API that exists in both versions.** No store internals, no
+2. **Only API that exists in both versions**, or a branch on `_ZARR3` in
+   this module where the spelling differs. No store internals, no
    reading `.zarray` by hand, and no `numcodecs` object crossing this
    module's boundary: a compressor is named by a string outside and
    translated inside, because that translation is exactly what changes.
@@ -71,6 +75,21 @@ _COMPRESSOR_NAMES = ("zstd", "lz4", "blosclz", "zlib", "none")
 # is also one less difference to cross later.
 DIMENSION_SEPARATOR = "/"
 
+# Zarr 3 spells three of the arguments below differently, and defaults to writing format 3.
+_ZARR3 = int(zarr.__version__.split(".")[0]) >= 3
+
+
+def _write_options(compressor_name: str | None) -> dict[str, Any]:
+    """The storage arguments, for the installed zarr, that give the same format 2 store."""
+    codec = compressor(compressor_name)
+    if _ZARR3:
+        return {
+            "compressors": codec,
+            "chunk_key_encoding": {"name": "v2", "separator": DIMENSION_SEPARATOR},
+        }
+    return {"compressor": codec, "dimension_separator": DIMENSION_SEPARATOR}
+
+
 _MARKERS = (".zarray", ".zgroup", "zarr.json")
 
 
@@ -89,8 +108,8 @@ def is_zarr(path: str | os.PathLike) -> bool:
 def compressor(name: str | None = DEFAULT_COMPRESSOR, *, level: int = 5) -> Any:
     """A codec object from a name.
 
-    The one place numcodecs is touched. Zarr 3 takes a list of codecs
-    rather than one compressor, and spells the same algorithms
+    The one place numcodecs is touched. A format 2 store takes a numcodecs
+    codec from either zarr version. Format 3 spells the same algorithms
     differently; a name is the part that survives that.
     """
     if name is None or name == "none":
@@ -104,7 +123,8 @@ def compressor(name: str | None = DEFAULT_COMPRESSOR, *, level: int = 5) -> Any:
 
 def create_group(path: str | os.PathLike, *, overwrite: bool = False) -> Any:
     """A new (or reopened) root group, stamped with what wrote it."""
-    group = zarr.open_group(os.fspath(path), mode="w" if overwrite else "a")
+    version = {"zarr_format": ZARR_FORMAT} if _ZARR3 else {}
+    group = zarr.open_group(os.fspath(path), mode="w" if overwrite else "a", **version)
     stamp = dict(group.attrs.get(VTEA_ATTRS_KEY, {}))
     stamp.update({"format_version": VTEA_FORMAT_VERSION, "zarr_format": ZARR_FORMAT})
     group.attrs[VTEA_ATTRS_KEY] = stamp
@@ -145,14 +165,14 @@ def create_array(
     tile at a time and each is written as it is finished, so nothing ever
     holds the whole output.
     """
-    return group.create_dataset(
+    create = group.create_array if _ZARR3 else group.create_dataset
+    return create(
         name,
         shape=tuple(shape),
         chunks=tuple(chunks),
         dtype=np.dtype(dtype),
-        compressor=compressor(compressor_name),
-        dimension_separator=DIMENSION_SEPARATOR,
         overwrite=overwrite,
+        **_write_options(compressor_name),
     )
 
 
@@ -197,12 +217,25 @@ def write_dask(
         array = da.from_array(array, chunks=chunks or "auto")
     elif chunks is not None:
         array = array.rechunk(chunks)
+    if _ZARR3:
+        # Not `to_zarr`: how it passes storage arguments to zarr 3 changed between Dask releases.
+        target = zarr.create_array(
+            os.fspath(path),
+            name=component,
+            shape=array.shape,
+            dtype=array.dtype,
+            chunks=tuple(max(1, *sizes) for sizes in array.chunks),
+            zarr_format=ZARR_FORMAT,
+            overwrite=overwrite,
+            **_write_options(compressor_name),
+        )
+        store_dask(array, target)
+        return
     array.to_zarr(
         os.fspath(path),
         component=component,
         overwrite=overwrite,
-        compressor=compressor(compressor_name),
-        dimension_separator=DIMENSION_SEPARATOR,
+        **_write_options(compressor_name),
     )
 
 

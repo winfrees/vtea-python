@@ -806,8 +806,11 @@ What to lean on rather than build:
 
 ## The store: Zarr 2 now, Zarr 3 ready
 
-**Decided: Zarr 2 (`zarr>=2.16,<3`), writing OME-NGFF 0.4.** The pin stays
-where it is.
+**Decided: write Zarr format 2 with OME-NGFF 0.4.** The zarr *library* may be
+version 2 or 3 (`zarr>=2.16,<4`): with either, the store on disk is the same.
+The library was first pinned below 3; that kept vtea-core out of environments
+with napari 0.8 or later, `ome-zarr-py` 0.11 or later and other packages that
+need zarr 3. Python 3.10 still gets zarr 2, because zarr 3 needs 3.11.
 
 The reason is not inertia. NGFF 0.4 *is* a Zarr-2 spec, and the tools a
 collaborator will open the store with — `ome-zarr-py`, `napari-ome-zarr`,
@@ -829,8 +832,10 @@ Being "ready" has to mean concrete rules, not an intention:
    `io/store.py`. Nothing else in either package imports `zarr`. The
    migration is then a module rewrite with a test suite already pointed at
    it, not an archaeology exercise.
-2. **Only API that exists in both versions.** `zarr.open_group`, array and
-   group `attrs`, array creation through our own wrapper. No `.store`
+2. **Only API that exists in both versions**, or one branch on the installed
+   version inside `io/store.py` where the spelling differs (`compressor` and
+   `dimension_separator` became `compressors` and `chunk_key_encoding`).
+   `zarr.open_group`, array and group `attrs`, array creation through our own wrapper. No `.store`
    internals, no reading `.zarray` by hand, no `numcodecs` objects crossing
    the module boundary — a compressor is named by string in our config and
    translated inside.
@@ -857,9 +862,9 @@ comes first.
 Two things L1 turned up that are worth recording against that decision,
 because both are the ecosystem moving:
 
-- **`ome-zarr-py` 0.11 and later require Zarr 3.** The interoperability
-  test therefore pins `ome-zarr<0.11`, test-only. This is a real cost of
-  the Zarr 2 choice and the clearest signal so far of when to revisit it.
+- **`ome-zarr-py` 0.11 and later require the zarr 3 library.** The
+  interoperability test runs with whichever version fits the installed zarr,
+  so it covers `ome-zarr-py` on both.
 - **`tifffile`'s `aszarr` store now requires Zarr 3 too**, which took the
   originally planned lazy-TIFF path off the table. What replaced it is
   better: `open_tiff` builds a Dask array from the file's own pages, one

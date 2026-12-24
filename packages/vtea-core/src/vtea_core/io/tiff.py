@@ -44,7 +44,7 @@ def open_tiff(path: str | os.PathLike, chunks: str | tuple = "auto") -> ChunkedV
     it stays a description rather than becoming a copy.
 
     Built directly on `tifffile`'s pages rather than on its `aszarr` store:
-    that store needs zarr 3, and VTEA is on zarr 2 (see io.store). Reading
+    that store needs zarr 3, and VTEA also runs on zarr 2 (see io.store). Reading
     pages has the happier side effect of keeping zarr out of the TIFF path
     altogether.
 
